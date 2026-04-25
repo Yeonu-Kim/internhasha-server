@@ -1,0 +1,29 @@
+// ⚠️ Java 앱 — 정적 코드 분석 불가, 서비스 힌트 기반 생성. 배포 전 보안 검토 필요.
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["secretsmanager:GetSecretValue"],
+      "Resource": [
+        "arn:aws:secretsmanager:ap-northeast-2:<ACCOUNT_ID>:secret:internhasha/prod/*",
+        "arn:aws:secretsmanager:ap-northeast-2:<ACCOUNT_ID>:secret:internhasha/dev/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::internhasha-web-prod",
+        "arn:aws:s3:::internhasha-web-prod/*",
+        "arn:aws:s3:::internhasha-web-dev", 
+        "arn:aws:s3:::internhasha-web-dev/*"
+      ]
+    }
+  ]
+}
