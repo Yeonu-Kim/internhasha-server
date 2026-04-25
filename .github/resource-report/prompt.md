@@ -225,6 +225,38 @@ uvx iam-policy-autopilot generate-policies /tmp/dummy.py \
 
 CICD 정책은 위 4-2 내용을 그대로 `/tmp/report/iam-policy-cicd.json`으로 저장하세요.
 
+### IAM ARN 작성 규칙
+
+모든 ARN에서 리전과 계정 ID를 와일드카드(`*`)로 작성하지 마세요.
+
+- 리전: 항상 `ap-northeast-2` 고정 (CodeArtifact만 예외로 `ap-northeast-1`)
+- 계정 ID: 항상 `<ACCOUNT_ID>` placeholder
+
+```json
+// 금지
+"arn:aws:secretsmanager:*:*:secret:..."
+"arn:aws:ecr:*:<ACCOUNT_ID>:..."
+
+// 올바름
+"arn:aws:secretsmanager:ap-northeast-2:<ACCOUNT_ID>:secret:..."
+"arn:aws:ecr:ap-northeast-2:<ACCOUNT_ID>:..."
+```
+
+### S3 Resource ARN 규칙
+
+S3 권한의 Resource는 반드시 앱 전용 버킷으로 한정하세요.
+전체 와일드카드는 다른 팀 버킷까지 접근 가능하게 되어 공유 계정 환경에서 심각한 보안 위험이 됩니다.
+
+```json
+// 금지 — 계정 내 모든 버킷 접근 가능
+"arn:aws:s3:::*"
+"arn:aws:s3:::*/*"
+
+// 올바름 — 앱 전용 버킷만
+"arn:aws:s3:::<Something>"
+"arn:aws:s3:::<Something>/*"
+```
+
 ---
 
 ## Step 5: Generate Kubernetes Manifest
@@ -252,6 +284,75 @@ CICD 정책은 위 4-2 내용을 그대로 `/tmp/report/iam-policy-cicd.json`으
 5. **nodeSelector와 tolerations 반드시 포함**
 6. **startupProbe에 `initialDelaySeconds` 금지** — `failureThreshold`로만 최대 대기 시간 조절
 7. **Probe 경로**: Spring Boot → liveness: `/actuator/health/liveness`, readiness: `/actuator/health/readiness` / 기타 → `/health`
+
+**AWS 자격증명 환경변수 절대 금지**
+
+IRSA를 사용하면 AWS SDK가 ServiceAccount 토큰으로 자동 인증합니다.
+아래 환경변수는 어떤 경우에도 포함하지 마세요:
+
+```yaml
+# 절대 금지
+- name: AMAZON_AWS_ACCESSKEY
+- name: AMAZON_AWS_SECRETKEY
+- name: AWS_ACCESS_KEY_ID
+- name: AWS_SECRET_ACCESS_KEY
+```
+
+대신 리전과 버킷명처럼 민감하지 않은 값만 평문으로 주입하세요:
+
+```yaml
+# 허용 — 민감정보 아님
+- name: AMAZON_AWS_REGION
+  value: "ap-northeast-2"
+```
+
+**민감한 환경변수는 반드시 secretKeyRef로 참조**
+
+아래 패턴의 값은 모두 ExternalSecret으로 생성된 Secret에서 참조해야 합니다:
+
+- DB 접속 정보 (`DATASOURCE_URL`, `USERNAME`, `PASSWORD`)
+- Redis 접속 정보 (`HOST`)
+- 메일 자격증명 (`MAIL_PASSWORD`)
+- S3 버킷명 (`BUCKETPUBLIC`, `BUCKETPRIVATE`)
+- CloudFront 키 (`KEYPAIRID`, `PRIVATEKEYTEXT`)
+- 커스텀 토큰/시크릿 키
+
+```yaml
+# 금지
+- name: SPRING_DATASOURCE_PASSWORD
+  value: ""
+
+# 올바름
+- name: SPRING_DATASOURCE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: -secrets
+      key: SPRING_DATASOURCE_PASSWORD
+```
+
+**ECR 이미지 경로 규칙**
+
+```yaml
+# 금지 — 도쿄 리전, /server 고정
+image: .dkr.ecr.ap-northeast-1.amazonaws.com/internhasha-prod/server
+
+# 올바름 — 서울 리전, {project_name}-server 패턴
+image: .dkr.ecr.ap-northeast-2.amazonaws.com/{project_name}-prod/{project_name}-server:
+```
+
+**ExternalSecret key placeholder 금지**
+
+```yaml
+# 금지 — placeholder 그대로
+dataFrom:
+  - extract:
+      key: internhasha/prod/
+
+# 올바름 — 실제 경로 패턴
+dataFrom:
+  - extract:
+      key: {project_name}/prod/server
+```
 
 ### 포함 순서
 
@@ -459,3 +560,7 @@ spec:
 3. K8s `Secret` 리소스 생성 금지 — ExternalSecret만 사용
 4. IAM 정책의 모든 ARN은 `<ACCOUNT_ID>` placeholder 사용
 5. Secrets Manager Resource ARN은 반드시 `{project_name}/*` 패턴으로 작성 (특정 시크릿 이름 고정 금지)
+6. AWS 자격증명 환경변수(`ACCESSKEY`, `SECRETKEY`, `AWS_ACCESS_KEY_ID` 등)를 manifest에 절대 포함하지 마세요 — IRSA로 대체
+7. IAM ARN의 리전·계정을 와일드카드(`*`)로 작성하지 마세요 — 리전은 `ap-northeast-2`, 계정은 `<ACCOUNT_ID>`
+8. S3 Resource ARN을 전체 와일드카드로 작성하지 마세요 — 앱 전용 버킷명으로 한정
+9. ExternalSecret `key` 필드에 `<SECRET_NAME>` 같은 placeholder를 남기지 마세요
